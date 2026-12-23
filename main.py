@@ -1,9 +1,10 @@
-import os, threading, time, requests
+import os, threading, time, requests, re
 from flask import Flask
 
 TOKEN = os.environ["BOT_TOKEN"]
 API = f"https://api.telegram.org/bot{TOKEN}"
 app = Flask(__name__)
+HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
 
 @app.route("/")
 def home():
@@ -16,23 +17,35 @@ def handle(chat_id, text):
     if text.startswith("/start"):
         send(chat_id, "TikTok ভিডিওর লিংক পাঠান, HD ভিডিও ডাউনলোড করে দিচ্ছি।")
         return
-    if "tiktok.com" not in text:
+    m = re.search(r"https?://\S*tiktok\.com/\S+", text)
+    if not m:
         send(chat_id, "সঠিক TikTok লিংক পাঠান।")
         return
+    url = m.group(0)
     send(chat_id, "অপেক্ষা করুন, ডাউনলোড হচ্ছে...")
     try:
-        r = requests.post("https://www.tikwm.com/api/", data={"url": text.strip(), "hd": 1}, timeout=30).json()
-        data = r.get("data") or {}
+        data = {}
+        for endpoint in ["https://tikwm.com/api/", "https://www.tikwm.com/api/"]:
+            r = requests.post(endpoint, data={"url": url, "hd": 1}, headers=HEADERS, timeout=30)
+            print(endpoint, r.status_code, r.text[:500], flush=True)
+            try:
+                data = r.json().get("data") or {}
+            except Exception:
+                data = {}
+            if data:
+                break
         video = data.get("hdplay") or data.get("play")
         if not video:
             send(chat_id, "ভিডিওটা পাওয়া যায়নি, অন্য লিংক দিয়ে চেষ্টা করুন।")
             return
         if video.startswith("/"):
-            video = "https://www.tikwm.com" + video
+            video = "https://tikwm.com" + video
         resp = requests.post(f"{API}/sendVideo", json={"chat_id": chat_id, "video": video, "caption": data.get("title", "")[:900]}, timeout=60)
+        print("sendVideo:", resp.text[:500], flush=True)
         if not resp.json().get("ok"):
             send(chat_id, "ভিডিও পাঠাতে সমস্যা হয়েছে। এই লিংক থেকে নামিয়ে নিন:\n" + video)
-    except Exception:
+    except Exception as e:
+        print("ERROR:", repr(e), flush=True)
         send(chat_id, "সমস্যা হয়েছে, আবার চেষ্টা করুন।")
 
 def poll():
@@ -45,7 +58,8 @@ def poll():
                 msg = u.get("message") or {}
                 if msg.get("text"):
                     threading.Thread(target=handle, args=(msg["chat"]["id"], msg["text"])).start()
-        except Exception:
+        except Exception as e:
+            print("POLL ERROR:", repr(e), flush=True)
             time.sleep(3)
 
 threading.Thread(target=poll, daemon=True).start()
