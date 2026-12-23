@@ -1,10 +1,10 @@
-import os, threading, time, requests, re
+import os, threading, time, requests, re, glob
 from flask import Flask
+import yt_dlp
 
 TOKEN = os.environ["BOT_TOKEN"]
 API = f"https://api.telegram.org/bot{TOKEN}"
 app = Flask(__name__)
-HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
 
 @app.route("/")
 def home():
@@ -23,27 +23,21 @@ def handle(chat_id, text):
         return
     url = m.group(0)
     send(chat_id, "অপেক্ষা করুন, ডাউনলোড হচ্ছে...")
+    for f in glob.glob("/tmp/vid*"):
+        os.remove(f)
     try:
-        data = {}
-        for endpoint in ["https://tikwm.com/api/", "https://www.tikwm.com/api/"]:
-            r = requests.post(endpoint, data={"url": url, "hd": 1}, headers=HEADERS, timeout=30)
-            print(endpoint, r.status_code, r.text[:500], flush=True)
-            try:
-                data = r.json().get("data") or {}
-            except Exception:
-                data = {}
-            if data:
-                break
-        video = data.get("hdplay") or data.get("play")
-        if not video:
+        opts = {"outtmpl": "/tmp/vid.%(ext)s", "format": "best[ext=mp4]/best", "quiet": True, "no_warnings": True}
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+        files = glob.glob("/tmp/vid*")
+        if not files:
             send(chat_id, "ভিডিওটা পাওয়া যায়নি, অন্য লিংক দিয়ে চেষ্টা করুন।")
             return
-        if video.startswith("/"):
-            video = "https://tikwm.com" + video
-        resp = requests.post(f"{API}/sendVideo", json={"chat_id": chat_id, "video": video, "caption": data.get("title", "")[:900]}, timeout=60)
+        with open(files[0], "rb") as f:
+            resp = requests.post(f"{API}/sendVideo", data={"chat_id": chat_id, "caption": (info.get("title") or "")[:900]}, files={"video": f}, timeout=120)
         print("sendVideo:", resp.text[:500], flush=True)
         if not resp.json().get("ok"):
-            send(chat_id, "ভিডিও পাঠাতে সমস্যা হয়েছে। এই লিংক থেকে নামিয়ে নিন:\n" + video)
+            send(chat_id, "ভিডিও পাঠাতে সমস্যা হয়েছে, আবার চেষ্টা করুন।")
     except Exception as e:
         print("ERROR:", repr(e), flush=True)
         send(chat_id, "সমস্যা হয়েছে, আবার চেষ্টা করুন।")
